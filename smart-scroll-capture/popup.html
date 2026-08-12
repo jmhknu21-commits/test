@@ -1,0 +1,77 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="UTF-8">
+  <style>
+    :root {
+      --primary: #4F46E5; --primary-hover: #4338CA;
+      --secondary: #10B981; --secondary-hover: #059669;
+      --bg: #F9FAFB; --card-bg: #FFFFFF;
+      --text: #1F2937; --text-muted: #6B7280; --border: #E5E7EB;
+    }
+    body { width: 320px; margin: 0; font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+           background-color: var(--bg); color: var(--text); box-sizing: border-box; }
+    .container { padding: 20px; }
+    .header { display: flex; align-items: center; gap: 10px; margin-bottom: 15px; }
+    .logo { font-size: 24px; }
+    .title { font-size: 16px; font-weight: 700; margin: 0; }
+    .subtitle { font-size: 12px; color: var(--text-muted); margin: 2px 0 0 0; }
+    .option-card { background: var(--card-bg); border: 1px solid var(--border); border-radius: 12px;
+                   padding: 14px; margin-bottom: 15px; box-shadow: 0 1px 3px rgba(0,0,0,0.05); }
+    .option-item { display: flex; align-items: center; justify-content: space-between; cursor: pointer; }
+    .option-label { font-size: 13px; font-weight: 500; }
+    .option-desc { font-size: 11px; color: var(--text-muted); margin-top: 2px; }
+    .switch { position: relative; display: inline-block; width: 40px; height: 22px; flex: none; }
+    .switch input { opacity: 0; width: 0; height: 0; }
+    .slider { position: absolute; cursor: pointer; top: 0; left: 0; right: 0; bottom: 0;
+              background-color: #D1D5DB; transition: .3s; border-radius: 34px; }
+    .slider:before { position: absolute; content: ""; height: 16px; width: 16px; left: 3px; bottom: 3px;
+                     background-color: white; transition: .3s; border-radius: 50%; }
+    input:checked + .slider { background-color: var(--primary); }
+    input:checked + .slider:before { transform: translateX(18px); }
+    .btn-group { display: flex; flex-direction: column; gap: 10px; }
+    .btn { width: 100%; color: white; border: none; padding: 11px; font-size: 13px; font-weight: 600;
+           border-radius: 8px; cursor: pointer; transition: background-color .2s, transform .1s;
+           display: flex; justify-content: center; align-items: center; gap: 8px; }
+    .btn-primary { background-color: var(--primary); }
+    .btn-primary:hover { background-color: var(--primary-hover); }
+    .btn-secondary { background-color: var(--secondary); }
+    .btn-secondary:hover { background-color: var(--secondary-hover); }
+    .btn:active { transform: scale(0.98); }
+    .err { display: none; margin-top: 12px; padding: 10px; border-radius: 8px;
+           background: #FEF2F2; color: #B91C1C; font-size: 11px; line-height: 1.5; }
+  </style>
+</head>
+<body>
+  <div class="container">
+    <div class="header">
+      <span class="logo">📸</span>
+      <div>
+        <h1 class="title">스마트 스크롤 캡처</h1>
+        <p class="subtitle">웹페이지 스크롤 이미지를 만듭니다</p>
+      </div>
+    </div>
+
+    <div class="option-card">
+      <label class="option-item">
+        <div>
+          <span class="option-label">상단 고정바 숨기기</span>
+          <div class="option-desc">캡처 진행 중 fixed/sticky 헤더 제거</div>
+        </div>
+        <div class="switch">
+          <input type="checkbox" id="hideStickyOpt" checked>
+          <span class="slider"></span>
+        </div>
+      </label>
+    </div>
+
+    <div class="btn-group">
+      <button id="captureBtn" class="btn btn-primary"><span>전체 스크롤 캡처</span></button>
+      <button id="areaCaptureBtn" class="btn btn-secondary"><span>드래그 영역 스크롤 캡처</span></button>
+    </div>
+
+    <div id="err" class="err"></div>
+  </div>
+  <script src="popup.js"></script>
+</body>
+</html>
