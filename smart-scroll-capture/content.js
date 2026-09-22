@@ -17,14 +17,16 @@ if (!window.__smartScrollCaptureLoaded) {
   const CAPTURE_INTERVAL = 600;   // captureVisibleTab 은 초당 2회 제한 → 500ms 초과 필요
   const SETTLE_EXTRA = 500;       // 하단 도달 후 지연 로딩 대기
   const MAX_ITERATIONS = 400;     // 무한 스크롤 안전장치
+  const MAX_CONTENT_H = 40000;    // 끝없이 자라는 페이지에서 멈출 지점(CSS px)
   const MAX_CANVAS_DIM = 32767;   // Chrome 캔버스 한 변 한계(보수적)
   const MAX_CANVAS_AREA = 2.6e8;  // Chrome 캔버스 총 픽셀 한계(보수적)
 
   let running = false;
+  let selecting = false;
 
   chrome.runtime.onMessage.addListener((message) => {
     if (!message || message.action !== 'startCapture') return;
-    if (running) return;                       // 중복 실행 차단
+    if (running || selecting) return;          // 중복 실행 차단
     if (message.mode === 'area') {
       startAreaSelection(!!message.hideSticky);
     } else {
@@ -36,6 +38,25 @@ if (!window.__smartScrollCaptureLoaded) {
   const isOwnNode = (el) =>
     el.id === WIDGET_ID || el.id === OVERLAY_ID || el.id === STYLE_ID ||
     el.closest('#' + OVERLAY_ID) !== null;
+
+  // scroll-behavior:smooth 가 켜져 있으면 scrollTop 설정이 즉시 반영되지 않는다.
+  // 스크롤러 탐지(isScrollable)까지 오판하므로 무엇보다 먼저 무력화해야 한다.
+  function ensureAutoScroll() {
+    if (document.getElementById(STYLE_ID)) return;
+    const s = document.createElement('style');
+    s.id = STYLE_ID;
+    s.textContent = '*{scroll-behavior:auto !important;}';
+    (document.head || document.documentElement).appendChild(s);
+  }
+
+  function releaseAutoScroll() {
+    const s = document.getElementById(STYLE_ID);
+    if (s) s.remove();
+  }
+
+  // 스타일 적용이 화면에 반영된 뒤에 촬영하도록 한 프레임 넘긴다.
+  const nextFrame = () =>
+    new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
 
   /* ---------------------------------------------------------------
    * 스크롤 요소 탐지
@@ -112,6 +133,8 @@ if (!window.__smartScrollCaptureLoaded) {
    *   선택 좌표는 "스크롤 요소의 콘텐츠 좌표"로 기록한다.
    * ------------------------------------------------------------- */
   function startAreaSelection(hideSticky) {
+    selecting = true;
+    ensureAutoScroll();                    // 탐지보다 먼저
     const scroller = findScroller();
 
     const overlay = document.createElement('div');
@@ -210,6 +233,8 @@ if (!window.__smartScrollCaptureLoaded) {
       window.removeEventListener('mouseup', onUp, true);
       document.removeEventListener('keydown', onKey, true);
       overlay.remove();
+      releaseAutoScroll();                 // 캡처로 이어지면 runCapture 가 다시 건다
+      selecting = false;
     }
 
     overlay.addEventListener('mousedown', onDown);
@@ -224,17 +249,14 @@ if (!window.__smartScrollCaptureLoaded) {
   async function runCapture(hideSticky, area) {
     running = true;
 
+    // 반드시 findScroller() 보다 먼저. smooth 가 켜져 있으면 스크롤 가능 여부
+    // 자체를 오판해서 엉뚱한 요소(보통 <html>)를 잡는다.
+    ensureAutoScroll();
+
     const scroller = findScroller();
     const dpr = window.devicePixelRatio || 1;
     const originalScrollTop = scroller.scrollTop;
     const originalScrollLeft = scroller.scrollLeft;
-
-    // scroll-behavior:smooth 가 켜져 있으면 scrollTop 설정이 지연되어
-    // 엉뚱한 위치에서 캡처된다. 강제로 즉시 스크롤로 바꾼다.
-    const style = document.createElement('style');
-    style.id = STYLE_ID;
-    style.textContent = '*{scroll-behavior:auto !important;}';
-    document.head.appendChild(style);
 
     const widget = createWidget();
     const hidden = [];
@@ -250,6 +272,8 @@ if (!window.__smartScrollCaptureLoaded) {
       let target = Math.min(from, m.maxScroll);
       let lastY = -1;
       let stagnant = 0;
+      let failed = 0;
+      let truncated = 0;
 
       setWidget(widget, 3, '스크롤 영역 분석 완료. 캡처 시작...');
 
@@ -263,7 +287,12 @@ if (!window.__smartScrollCaptureLoaded) {
         m = metrics(scroller);
 
         const dataUrl = await captureViewport(widget);
-        if (dataUrl) shots.push({ y, dataUrl });
+        // 스크롤 중 레이아웃이 변하는 페이지(예: 줄어드는 헤더)가 있으므로
+        // 조각마다 그 시점의 기하 정보를 함께 보관한다. 마지막 값을 전부에
+        // 적용하면 초반 조각이 어긋난다.
+        if (dataUrl) shots.push({ y, dataUrl, viewTop: m.viewTop, viewLeft: m.viewLeft,
+                                  viewW: m.viewW, viewH: m.viewH });
+        else failed++;
 
         const covered = y + m.viewH;
         const denom = area ? area.height : Math.max(1, m.contentH);
@@ -272,6 +301,10 @@ if (!window.__smartScrollCaptureLoaded) {
           `캡처 중… ${shots.length}장`);
 
         if (covered >= to - 1) break;                 // 영역 모드 완료
+        if (!area && covered >= MAX_CONTENT_H) {      // 끝없이 자라는 페이지
+          truncated = Math.round(covered);
+          break;
+        }
         if (y >= m.maxScroll - 1) {                   // 바닥 도달
           await wait(SETTLE_EXTRA);                   // 지연 로딩 기회
           const m2 = metrics(scroller);
@@ -291,17 +324,25 @@ if (!window.__smartScrollCaptureLoaded) {
 
       setWidget(widget, 93, '이미지 병합 중...');
       const final = metrics(scroller);
+      // 도중에 끊었으면 캔버스도 실제 캡처한 범위까지만 만든다
+      if (truncated) final.contentH = Math.min(final.contentH, truncated);
       const dataUrl = await stitch(shots, area, final, dpr, widget);
 
       setWidget(widget, 98, '저장 중...');
       await download(dataUrl, area);
-      setWidget(widget, 100, `완료! ${shots.length}장을 병합했습니다. 🎉`);
+      const notes = [];
+      if (failed) notes.push(`${failed}장 실패 — 일부 구간이 비어 있을 수 있습니다`);
+      if (truncated) notes.push(`너무 길어 ${truncated.toLocaleString()}px 까지만 캡처했습니다`);
+      setWidget(widget, 100,
+        notes.length ? `완료 (${shots.length}장) · ${notes.join(' / ')}`
+                     : `완료! ${shots.length}장을 병합했습니다. 🎉`,
+        notes.length > 0);
     } catch (err) {
       console.error('[스마트 스크롤 캡처]', err);
       setWidget(widget, 100, '오류: ' + err.message, true);
     } finally {
       restoreFixed(hidden);
-      style.remove();
+      releaseAutoScroll();
       scroller.scrollTop = originalScrollTop;
       scroller.scrollLeft = originalScrollLeft;
       running = false;
@@ -313,7 +354,7 @@ if (!window.__smartScrollCaptureLoaded) {
    * 조각 병합
    * ------------------------------------------------------------- */
   async function stitch(shots, area, m, dpr, widget) {
-    const cssW = area ? area.width : m.viewW;
+    const cssW = area ? area.width : Math.max(...shots.map((s) => s.viewW));
     const cssH = area ? area.height : m.contentH;
 
     // 캔버스 한계를 넘으면 조용히 빈 이미지가 되므로 미리 축소한다.
@@ -340,19 +381,20 @@ if (!window.__smartScrollCaptureLoaded) {
       // 스크린샷은 뷰포트 전체다. 실제 픽셀/CSS 픽셀 비율을 직접 구한다.
       const k = img.width / window.innerWidth;
 
+      // 기하 정보는 이 조각을 찍던 시점의 것을 쓴다 (m 은 캔버스 크기 산정용)
       const top = area ? Math.max(shot.y, area.y) : shot.y;
-      const bottom = area ? Math.min(shot.y + m.viewH, area.y + area.height)
-                          : shot.y + m.viewH;
+      const bottom = area ? Math.min(shot.y + shot.viewH, area.y + area.height)
+                          : shot.y + shot.viewH;
       if (top >= bottom) continue;
 
-      const sx = (m.viewLeft + (area ? area.x : 0)) * k;
-      const sy = (m.viewTop + (top - shot.y)) * k;
-      const sw = (area ? area.width : m.viewW) * k;
+      const sx = (shot.viewLeft + (area ? area.x : 0)) * k;
+      const sy = (shot.viewTop + (top - shot.y)) * k;
+      const sw = (area ? area.width : shot.viewW) * k;
       const sh = (bottom - top) * k;
 
       const dx = 0;
       const dy = (top - (area ? area.y : 0)) * scale;
-      const dw = (area ? area.width : m.viewW) * scale;
+      const dw = (area ? area.width : shot.viewW) * scale;
       const dh = (bottom - top) * scale;
 
       ctx.drawImage(img, sx, sy, sw, sh, dx, dy, dw, dh);
@@ -376,9 +418,11 @@ if (!window.__smartScrollCaptureLoaded) {
   /* ---------------------------------------------------------------
    * 배경 스크립트 통신
    * ------------------------------------------------------------- */
-  function captureViewport(widget) {
+  async function captureViewport(widget) {
     // 진행률 위젯이 스크린샷에 찍히지 않도록 잠깐 감춘다.
+    // 감춘 것이 실제로 화면에 반영된 뒤에 촬영해야 한다.
     widget.style.visibility = 'hidden';
+    await nextFrame();
     return new Promise((resolve) => {
       chrome.runtime.sendMessage({ action: 'captureVisible' }, (res) => {
         widget.style.visibility = 'visible';

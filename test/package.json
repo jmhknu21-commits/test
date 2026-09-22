@@ -2,7 +2,7 @@
   "name": "smart-scroll-capture-tests",
   "private": true,
   "scripts": {
-    "test": "node run.js && node area.js",
+    "test": "node run.js && node area.js && node edge.js && node dpr.js && node robust.js",
     "compare": "node compare.js"
   },
   "devDependencies": { "playwright": "^1.56.0" }

@@ -6,7 +6,7 @@ const { chromium } = require('playwright');
 const fs = require('fs');
 const path = require('path');
 
-const CONTENT = fs.readFileSync(path.join(__dirname, '..', 'ext', 'content.js'), 'utf8');
+const CONTENT = fs.readFileSync(path.join(__dirname, '..', 'smart-scroll-capture', 'content.js'), 'utf8');
 const CHROME_BIN = '/opt/pw-browsers/chromium-1194/chrome-linux/chrome';
 const VW = 1280, VH = 800, BAND = 100;
 
